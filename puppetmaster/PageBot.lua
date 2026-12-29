@@ -34,9 +34,23 @@ local function StrategyPane(p)
     reset:SetPoint("LEFT", reload, "RIGHT", 4, 0)
     local state = UI.Caption(p, "dim")
     state:SetPoint("LEFT", reset, "RIGHT", 10, 0)
+    -- "co !" and "nc !" restore one engine's defaults and leave the other alone
+    local function Default(engine, what)
+        local b = PM.Selected()
+        if not b then return end
+        UI.Confirm("Reset " .. b.name .. "'s " .. what .. " strategies to default?", function()
+            PM.Whisper(b.name, engine .. " !")
+            b[engine] = nil
+            PM.After(2.5, function() PM.QueryStrategies(b.name, true) end)
+        end)
+    end
+    local combat = UI.Push(p, "Default combat", 112, 21, "danger", function() Default("co", "combat") end)
+    combat:SetPoint("TOPLEFT", 8, -23)
+    local idle = UI.Push(p, "Default non-combat", 132, 21, "danger", function() Default("nc", "non-combat") end)
+    idle:SetPoint("LEFT", combat, "RIGHT", 4, 0)
 
     local scroll = UI.ScrollArea(p, 400, 300)
-    scroll:SetPoint("TOPLEFT", 2, -26)
+    scroll:SetPoint("TOPLEFT", 2, -49)
 
     -- setups: copy to the rest of the class, or remember per class
     local function Ready()
@@ -112,7 +126,7 @@ local function StrategyPane(p)
 
     local shownClass, shownWidth
     return function(b, w, h)
-        scroll:Resize(w - 4, h - 52)
+        scroll:Resize(w - 4, h - 75)
         load:SetUsable(b.class ~= nil and PM.db.presets[b.class] ~= nil)
         local class = b.class
         if not class then
@@ -142,6 +156,15 @@ local function StrategyPane(p)
 end
 
 -- Commands
+-- button label, and the slot name as "ue" takes it
+local UNEQUIP_SLOTS = {
+    { "Head", "head" }, { "Neck", "neck" }, { "Shoulder", "shoulder" }, { "Back", "back" }, { "Chest", "chest" },
+    { "Shirt", "shirt" }, { "Tabard", "tabard" }, { "Wrist", "wrist" }, { "Hands", "hands" }, { "Waist", "waist" },
+    { "Legs", "legs" }, { "Feet", "feet" }, { "Ring 1", "finger 1" }, { "Ring 2", "finger 2" },
+    { "Trinket 1", "trinket 1" }, { "Trinket 2", "trinket 2" }, { "Main hand", "main hand" },
+    { "Off hand", "off hand" }, { "Ranged", "ranged" },
+}
+
 local function CommandPane(p)
     local scroll = UI.ScrollArea(p, 400, 300)
     scroll:SetPoint("TOPLEFT", 2, 0)
@@ -183,9 +206,27 @@ local function CommandPane(p)
         end
     end
     Group("Gear sets", sets, 3)
+    local slots = {}
+    for _, s in ipairs(UNEQUIP_SLOTS) do
+        slots[#slots + 1] = { s[1], "ue " .. s[2], "Take it off and put it in the bags." }
+    end
+    Group("Unequip", slots, 4)
+    local shopBox = UI.LinkBox(UI.Input(v, 200, 21, nil, "Shift-click an item to buy"))
+    grid:Group("Shop", { shopBox }, { rowH = 23, gap = 2, stretch = true, cols = 1 })
+    local buy = UI.Push(v, "Buy item", 40, 21, nil, function()
+        local link = shopBox:GetText()
+        if not link:find("|Hitem:") then return PM.Notify("Shift-click an item into the box first", "err") end
+        Say("b " .. link, "Buy")
+    end):Fit()
+    UI.Hover(buy, "Buy item", "The bot needs a vendor nearby that sells it.")
+    local upgrades = UI.Push(v, "Buy upgrades", 40, 21, nil, function() Say("b vendor", "Buy upgrades") end):Fit()
+    UI.Hover(upgrades, "Buy upgrades", "Buy every useful upgrade from the nearby vendor.")
+    grid:Group(nil, { buy, upgrades }, { rowH = 23, stretch = true, cols = 2 })
     Group("Movement", {
         { "Follow", "follow" }, { "Stay", "stay" }, { "Summon", "summon" }, { "Release", "release" },
-        { "Revive", "revive" }, { "Rebuff", "rebuff" }, { "Leave group", "leave", nil, "danger" },
+        { "Revive", "revive" }, { "Rebuff", "rebuff" },
+        { "Reset action", "reset", "Drop what it is doing now. Strategies stay as they are." },
+        { "Leave group", "leave", nil, "danger" },
     })
     Group("Group", {
         { "Give me lead", "give leader" }, { "Get on", "enter vehicle", "Board the vehicle you are using." },
@@ -226,6 +267,26 @@ local function CommandPane(p)
         { "Call pet", "cast 883" }, { "Revive pet", "cast 982" }, { "Mend pet", "cast 48990" },
         { "Feed pet", "cast 6991" }, { "Dismiss", "cast 2641" },
     })
+    local tameBox = UI.Input(v, 200, 21, nil, "Pet name, ID, family or new name")
+    local tameInput = grid:Group("Tame pet", { tameBox }, { rowH = 23, gap = 2, stretch = true, cols = 1 })
+    local function Tame(label, verb, tip, ask)
+        local b = UI.Push(v, label, 40, 21, nil, function()
+            local text = strtrim(tameBox:GetText())
+            if text == "" then return PM.Notify("Type a name, ID or family in the box first", "err") end
+            local function send() Say("tame " .. verb .. " " .. text, label) end
+            if ask then UI.Confirm("Replace the bot's current pet?", send) else send() end
+        end):Fit()
+        UI.Hover(b, label, tip)
+        return b
+    end
+    local families = UI.Push(v, "List families", 40, 21, nil, function() Say("tame family", "List families") end):Fit()
+    local tameButtons = grid:Group(nil, {
+        Tame("By name", "name", "Get a pet by creature name.", true),
+        Tame("By ID", "id", "Get a pet by creature ID.", true),
+        Tame("By family", "family", "Get a random pet of a family, such as Wolf.", true),
+        Tame("Rename", "rename", "Give the current pet the name in the box."),
+        families,
+    }, { rowH = 23, stretch = true, cols = 3 })
 
     local box = UI.Input(p, 300, 22, function(t)
         if t ~= "" then Say(t) end
@@ -241,7 +302,8 @@ local function CommandPane(p)
         box:SetWidth(w - 84)
         pet.hidden = not (b.class == "HUNTER" or b.class == "WARLOCK" or b.class == "DEATHKNIGHT" or b.class == "MAGE")
         hunter.hidden = b.class ~= "HUNTER"
-        for _, g in ipairs({ pet, hunter }) do
+        tameInput.hidden, tameButtons.hidden = hunter.hidden, hunter.hidden
+        for _, g in ipairs({ pet, hunter, tameInput, tameButtons }) do
             for _, btn in ipairs(g.widgets) do UI.Display(btn, not g.hidden) end
         end
         scroll:SetContentHeight(grid:Arrange(scroll.inner - 2))
@@ -250,17 +312,19 @@ end
 
 -- Bags
 local BAG_MODES = {
-    { "u", "Use" }, { "e", "Equip" }, { "s", "Sell" }, { "t", "Trade" }, { "bank", "Bank" }, { "gb", "Guild bank" },
+    { "u", "Use" }, { "e", "Equip" }, { "s", "Sell" }, { "b", "Buy more" }, { "t", "Trade" }, { "bank", "Bank" },
+    { "gb", "Guild bank" },
     { "sendmail", "Mail me" }, { "destroy", "Destroy" },
 }
 local HEARTHSTONE = 6948
 
 local function BagPane(p)
-    local mode = "u"
+    local mode, showBank = "u", false
     local chips = {}
     local flow = UI.Flow(p, 8, 0, 440)
     for _, m in ipairs(BAG_MODES) do
-        local b = UI.Toggle(p, m[2], 40, 21, function() mode = m[1]; PM.Dirty() end):Fit()
+        local b = UI.Toggle(p, m[2], 40, 21, function() mode, showBank = m[1], false; PM.Dirty() end):Fit()
+        if m[1] == "b" then UI.Hover(b, "Buy more", "The bot needs a vendor nearby that sells the item.") end
         if m[1] == "s" then UI.Hover(b, "Sell", "The bot needs a vendor nearby.") end
         if m[1] == "bank" then UI.Hover(b, "Bank", "The bot needs a banker nearby.") end
         if m[1] == "gb" then UI.Hover(b, "Guild bank", "The bot needs a guild bank nearby.") end
@@ -270,7 +334,10 @@ local function BagPane(p)
     flow:Break()
     local function Reload(delay)
         local name = PM.selected
-        if name then PM.After(delay or 0, function() PM.QueryBags(name) end) end
+        if not name then return end
+        PM.After(delay or 0, function()
+            if showBank then PM.QueryBank(name) else PM.QueryBags(name) end
+        end)
     end
     for _, d in ipairs({
         { "Refresh", function() Reload() end },
@@ -280,6 +347,13 @@ local function BagPane(p)
     }) do
         flow:Add(UI.Push(p, d[1], 40, 21, nil, d[2]):Fit())
     end
+    local bankView = UI.Toggle(p, "Show bank", 40, 21, function()
+        showBank = not showBank
+        if showBank then Reload() end
+        PM.Dirty()
+    end):Fit()
+    UI.Hover(bankView, "Show bank", "List the bank and click an item to withdraw it. Needs a banker nearby.")
+    flow:Add(bankView)
 
     local scroll = UI.ScrollArea(p, 400, 200)
     scroll:SetPoint("TOPLEFT", 8, -52)
@@ -291,6 +365,13 @@ local function BagPane(p)
     local function Act(item)
         local b = PM.Selected()
         if not b or not item.link then return end
+        if showBank then
+            if PM.Whisper(b.name, "bank -" .. item.link) then
+                PM.Notify("Withdraw " .. PM.Plain(item.link) .. " sent to " .. b.name, "ok")
+                Reload(1.5)
+            end
+            return
+        end
         if mode == "destroy" then
             local _, _, quality = GetItemInfo(item.id)
             if item.id == HEARTHSTONE or (quality or 0) >= 4 then
@@ -331,13 +412,16 @@ local function BagPane(p)
     end
 
     return function(b, w, h)
-        for k, c in pairs(chips) do c:SetSelected(mode == k) end
+        for k, c in pairs(chips) do c:SetSelected(not showBank and mode == k) end
+        bankView:SetSelected(showBank)
         local top = flow:Relayout(0, w - 16) + 6 -- the toolbar wraps on a narrow window
         scroll:ClearAllPoints()
         scroll:SetPoint("TOPLEFT", 8, -top)
         scroll:Resize(w - 16, h - top - 24)
         columns = math.max(1, math.floor(scroll.inner / 38))
-        local items = b.items or {}
+        local listed
+        if showBank then listed = b.bank else listed = b.items end
+        local items = listed or {}
         for i, item in ipairs(items) do
             local btn = buttons[i] or Button(i)
             btn:ClearAllPoints()
@@ -357,12 +441,15 @@ local function BagPane(p)
         for i = #items + 1, #buttons do buttons[i]:Hide() end
         scroll:SetContentHeight(math.ceil(#items / columns) * 38)
         local s = b.stats
-        if not b.items then
-            info:SetText("Press Refresh to list the bags.")
+        if not listed then
+            info:SetText(showBank and "Press Refresh to list the bank." or "Press Refresh to list the bags.")
+        elseif showBank then
+            info:SetText(#items .. " stack(s) in the bank    Click an item to withdraw it")
         else
-            info:SetText(string.format("%d stack(s)    free %s    %s    Click an item to %s it",
-                #items, s and s.bags or "?", s and s.money or "", ({ u = "use", e = "equip", s = "sell",
-                    t = "trade", bank = "bank", gb = "deposit", sendmail = "mail", destroy = "destroy" })[mode]))
+            info:SetText(string.format("%d stack(s)    free %s    %s    Click an item to %s",
+                #items, s and s.bags or "?", s and s.money or "", ({ u = "use it", e = "equip it", s = "sell it",
+                    b = "buy another", t = "trade it", bank = "bank it", gb = "deposit it", sendmail = "mail it",
+                    destroy = "destroy it" })[mode]))
         end
     end
 end
@@ -644,6 +731,14 @@ local function TalentPane(p)
 end
 
 -- Page
+function PM.ShowBotTab(key)
+    tab = key
+    local b = PM.Selected()
+    if PM.IsBot(b) and key == "bags" and not b.items then PM.QueryBags(b.name) end
+    PM.OpenPage("bot")
+    PM.Dirty()
+end
+
 PM.AddPage("bot", "Bot", "Interface\\Icons\\Ability_Mount_MechaStrider", function(page)
     local card = UI.Panel(page)
     card:SetPoint("TOPLEFT", 0, 0)
@@ -676,10 +771,10 @@ PM.AddPage("bot", "Bot", "Interface\\Icons\\Ability_Mount_MechaStrider", functio
     invite:SetPoint("RIGHT", summon, "LEFT", -3, 0)
 
     local panes, updaters, tabs = {}, {}, {}
-    local order = { "strat", "cmd", "bags", "spells", "talents" }
+    local order = { "strat", "cmd", "bags", "spells", "talents", "glyphs" }
     for _, t in ipairs({
         { "strat", "Strategies", StrategyPane }, { "cmd", "Commands", CommandPane }, { "bags", "Bags", BagPane },
-        { "spells", "Spells", SpellPane }, { "talents", "Talents", TalentPane },
+        { "spells", "Spells", SpellPane }, { "talents", "Talents", TalentPane }, { "glyphs", "Glyphs", PM.GlyphPane },
     }) do
         local key = t[1]
         tabs[key] = UI.Toggle(page, t[2], 80, 24, function()
@@ -687,6 +782,7 @@ PM.AddPage("bot", "Bot", "Interface\\Icons\\Ability_Mount_MechaStrider", functio
             local b = PM.Selected()
             if PM.IsBot(b) and key == "bags" and not b.items then PM.QueryBags(b.name) end
             if PM.IsBot(b) and key == "spells" and not b.spells then PM.QuerySpells(b.name) end
+            if PM.IsBot(b) and key == "glyphs" and not b.glyphs then PM.QueryGlyphs(b.name) end
             PM.Dirty()
         end)
         panes[key] = Pane(page)
@@ -702,7 +798,7 @@ PM.AddPage("bot", "Bot", "Interface\\Icons\\Ability_Mount_MechaStrider", functio
         local b = PM.Selected()
         UI.Display(card, b)
         UI.Display(none, not b)
-        local tabW = math.floor((w - 4 * 2) / 5)
+        local tabW = math.floor((w - 5 * 2) / 6)
         for i, k in ipairs(order) do
             tabs[k]:SetWidth(tabW)
             tabs[k]:ClearAllPoints()

@@ -38,6 +38,16 @@ function PM.IsBot(b)
 end
 
 local listAsked = 0
+-- bots that can answer now: in the group, or listed as logged in
+function PM.ActiveBots()
+    local out = {}
+    for _, b in pairs(PM.bots) do
+        if PM.IsBot(b) and (b.src.group or b.online) then out[#out + 1] = b end
+    end
+    table.sort(out, function(a, c) return a.name < c.name end)
+    return out
+end
+
 local function AskList()
     if GetTime() - listAsked < 10 then return end
     listAsked = GetTime()
@@ -241,6 +251,7 @@ end
 
 function PM.QueryBags(name)
     local b = Get(name)
+    if b.find then b.find.waiting = nil end -- the next inventory header belongs to the bags
     Throttled(b, "bagsAt", function()
         PM.Query(name, "items", "items")
         PM.Query(name, "stats", "stats")
@@ -267,6 +278,37 @@ function PM.QuerySpecs(name)
     Throttled(b, "specsAt", function()
         b.specs = {}
         PM.Query(name, "specs", "talents spec list")
+    end)
+end
+
+-- "items <name or link>" makes the bot list only what matches, bags only
+function PM.QueryFind(name, text)
+    local b = Get(name)
+    b.find = { items = {}, waiting = true, text = text }
+    Throttled(b, "findAsked", function() PM.Query(name, "find", "items " .. b.find.text) end)
+end
+
+function PM.QueryBank(name)
+    local b = Get(name)
+    Throttled(b, "bankAsked", function()
+        b.bankAt = nil
+        PM.Query(name, "bank", "bank")
+        PM.Notify("Reading " .. name .. "'s bank...")
+        PM.Await("bank", PM.ReplyTime(), function() return b.bankAt ~= nil end, function(ok)
+            if ok then PM.Notify("Bank of " .. name .. " listed", "ok")
+            else PM.Notify("No bank list from " .. name .. ". Is it next to a banker?", "err") end
+        end)
+    end)
+end
+
+function PM.QueryGlyphs(name)
+    local b = Get(name)
+    Throttled(b, "glyphsAsked", function()
+        b.glyphsAt = nil
+        PM.Query(name, "glyphs", "glyphs")
+        PM.Await("glyphlist", PM.ReplyTime(), function() return b.glyphsAt ~= nil end, function(ok)
+            if not ok then PM.Notify(name .. " did not list its glyphs", "err") end
+        end)
     end)
 end
 
@@ -321,6 +363,26 @@ local function ParseStats(b, plain)
         dur = dur,
         xp = tonumber(plain:match("(%d+)/%d+%%%s*XP")),
     }
+    b.statsAt = GetTime()
+end
+
+-- "[link]", "[link]x5", "[link] (soulbound)": a listing line, not a sentence about an item
+local function ItemLine(msg)
+    local link, rest = msg:match("^(|c%x+|Hitem:.-|h|r)(.*)$")
+    if not link then return end
+    local count = rest:match("^x(%d+)")
+    local tail = rest:gsub("^x%d+", "")
+    if tail ~= "" and tail ~= " (soulbound)" then return end
+    return {
+        id = tonumber(link:match("|Hitem:(%d+)")), link = link,
+        count = tonumber(count) or 1, bound = tail ~= "",
+    }
+end
+
+local function Collector(b)
+    if b.collect == "items" then return b.items end
+    if b.collect == "bank" then return b.bank end
+    if b.collect == "found" then return b.find and b.find.items end
 end
 
 local function IsStats(plain) return plain:find("%d+/%d+ Bag") and plain:find("Dur") end
@@ -331,7 +393,7 @@ function PM.IsDataReply(msg)
     return msg:find("^Strategies: ") or msg:find("^=== ") or msg:find("|Hitem:") or msg:find("|Hspell:")
         or msg:find("^Ignored spell list") or IsStats(plain) or plain:find("playing with")
         or plain:find("^%d+%. .+%(%d+%-%d+%-%d+%)") or plain:find("^Total %d+ specs") or plain:find("^%[PVP%]")
-        or plain:find("^%-%-%- .+ %-%-%-$")
+        or plain:find("^%-%-%- .+ %-%-%-$") or plain:find("^No glyphs equipped")
 end
 
 local function OnWhisper(msg, name)
@@ -339,12 +401,20 @@ local function OnWhisper(msg, name)
     if not b then return end
     local plain = PM.Plain(msg)
     local expected = GetTime() < b.expect
+    local list = Collector(b)
+    local item = list and ItemLine(msg)
 
     if msg:find("^Strategies: ") then
         ParseStrategies(b, msg:sub(13))
         b.online, b.noReply = true, nil
     elseif msg == "=== Inventory ===" then
-        b.items, b.collect = {}, "items"
+        if b.find and b.find.waiting then
+            b.find.waiting, b.find.answered, b.collect = nil, true, "found"
+        else
+            b.items, b.collect = {}, "items"
+        end
+    elseif msg == "=== Bank ===" then
+        b.bank, b.collect, b.bankAt = {}, "bank", GetTime()
     elseif msg == "=== Spells ===" then
         b.spells, b.collect = {}, "spells"
     elseif msg:find("^Ignored spell list") then
@@ -353,14 +423,8 @@ local function OnWhisper(msg, name)
     elseif IsStats(plain) then
         ParseStats(b, plain)
         b.collect, b.online = nil, true
-    elseif b.collect == "items" and msg:find("^|c%x+|Hitem:") then
-        local id = tonumber(msg:match("|Hitem:(%d+)"))
-        table.insert(b.items, {
-            id = id,
-            link = msg:match("|c%x+|Hitem:.-|h|r"),
-            count = tonumber(msg:match("|h|rx(%d+)")) or 1,
-            bound = plain:find("soulbound") ~= nil,
-        })
+    elseif item then
+        table.insert(list, item)
     elseif b.collect == "spells" and msg:find("|Hspell:%d+") then
         table.insert(b.spells, { id = tonumber(msg:match("|Hspell:(%d+)")) })
     elseif plain:find("playing with") then
@@ -368,6 +432,17 @@ local function OnWhisper(msg, name)
         b.tabs = plain:match("%((%d+/%d+/%d+)%)")
         b.level = tonumber(plain:match("%((%d+) lvl%)")) or b.level
         b.gs = plain:match("(%d+) GS")
+        b.whoAt = GetTime()
+    elseif msg:find("^Glyphs: ") or msg == "No glyphs equipped" then
+        b.glyphs, b.glyphsAt = {}, GetTime()
+        for link in msg:gmatch("|c%x+|Hitem:.-|h|r") do table.insert(b.glyphs, link) end
+    elseif msg == "Glyphs updated." then
+        b.glyphReply = true
+        PM.Notify(name .. ": glyphs updated", "ok")
+        PM.After(2.5, function() PM.QueryGlyphs(name) end)
+    elseif msg:find("^Usage: glyph equip") or msg:find("^Not enought empty sockets") then
+        b.glyphReply = true
+        PM.Notify(name .. ": the glyphs were refused. Check class, and 3 major / 3 minor at most.", "err")
     elseif b.specs and plain:find("^%d+%. .+%(%d+%-%d+%-%d+%)") then
         local spec, tabs = plain:match("^%d+%. (.-) %((%d+%-%d+%-%d+)%)")
         if spec then table.insert(b.specs, { name = spec, tabs = tabs }) end
@@ -411,6 +486,16 @@ local NOTICES = { "^SelfBot is now", "^Add class", "^initself ok", "^Config relo
 
 local function OnSystem(msg)
     if msg:find("^Bot roster: ") then return ParseRoster(msg) end
+
+    -- errors from bots arrive as one system line: "Name, Other|cfff00000: reason". It is already
+    -- in chat, so only the status bar is updated.
+    local who, reason = msg:match("^(.-)|cfff00000: (.+)$")
+    if who then
+        if PM.bots[who:match("^[^,]+") or ""] and PM.OnNotify then
+            PM.OnNotify(who .. ": " .. PM.Plain(reason), "err")
+        end
+        return
+    end
 
     local lower = msg:lower()
     if lower:find("account level") or lower:find("access level") or lower:find("niveau de compte") then

@@ -240,6 +240,17 @@ function UI.Input(parent, w, h, onEnter, placeholder)
     return e
 end
 
+-- shift-clicked items go into whichever of these boxes has the cursor
+local linkBox
+function UI.LinkBox(e)
+    e:HookScript("OnEditFocusGained", function(self) linkBox = self end)
+    e:HookScript("OnEditFocusLost", function(self) if linkBox == self then linkBox = nil end end)
+    return e
+end
+hooksecurefunc("ChatEdit_InsertLink", function(link)
+    if link and linkBox and linkBox:IsVisible() then linkBox:Insert(link) end
+end)
+
 function UI.Divider(parent, text)
     local f = CreateFrame("Frame", nil, parent)
     f:SetSize(10, 14)
@@ -336,7 +347,7 @@ function UI.ScrollArea(parent, w, h)
     -- the 3.3.5 client clips drawing but not mouse input, so switch off buttons that are out of view
     local function Clip(f, top, bottom)
         for _, c in ipairs({ f:GetChildren() }) do
-            if c:IsObjectType("Button") then
+            if c:IsObjectType("Button") or c:IsObjectType("EditBox") then
                 local t, b = c:GetTop(), c:GetBottom()
                 if t and b then c:EnableMouse(b < top - 4 and t > bottom + 4) end
             end

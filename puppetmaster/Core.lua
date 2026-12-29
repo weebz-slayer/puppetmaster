@@ -31,10 +31,30 @@ function PM.On(event, fn)
 end
 
 frame:SetScript("OnEvent", function(_, event, ...)
-    for _, fn in ipairs(handlers[event]) do fn(...) end
+    for _, fn in ipairs(handlers[event]) do
+        -- one failing handler must not silence the others
+        local ok, err = pcall(fn, ...)
+        if not ok then geterrorhandler()(err) end
+    end
 end)
 
 function PM.After(delay, fn) table.insert(timers, { t = delay, fn = fn }) end
+
+-- For "doing X..." messages, which must always end: finish(ok) runs once done() is true or the
+-- time is up. A newer wait with the same key replaces the older one.
+local waits = {}
+function PM.Await(key, seconds, done, finish)
+    local token = (waits[key] or 0) + 1
+    waits[key] = token
+    local deadline = GetTime() + seconds
+    local function check()
+        if waits[key] ~= token then return end
+        local ok = done()
+        if not ok and GetTime() < deadline then return PM.After(0.5, check) end
+        finish(ok)
+    end
+    PM.After(0.5, check)
+end
 
 -- Outgoing messages
 -- The server mutes players who send many messages at once, so everything goes through a queue.
@@ -47,6 +67,8 @@ local function Push(msg, channel, target, gap)
 end
 
 function PM.QueueSize() return #queue end
+-- how long to wait for replies to everything queued so far
+function PM.ReplyTime() return 8 + #queue * 0.2 end
 function PM.ClearQueue() wipe(queue) end
 
 function PM.Say(cmd, gap) Push(cmd, "SAY", nil, gap) end
@@ -75,7 +97,11 @@ frame:SetScript("OnUpdate", function(_, elapsed)
     for i = #timers, 1, -1 do
         local t = timers[i]
         t.t = t.t - elapsed
-        if t.t <= 0 then table.remove(timers, i); t.fn() end
+        if t.t <= 0 then
+            table.remove(timers, i)
+            local ok, err = pcall(t.fn)
+            if not ok then geterrorhandler()(err) end
+        end
     end
     cooldown = cooldown - elapsed
     if GetTime() >= pruneAt then
@@ -105,6 +131,27 @@ PM.TARGETS = {
     { "", "Group" }, { "@tank", "Tanks" }, { "@heal", "Healers" }, { "@dps", "DPS" },
     { "@melee", "Melee" }, { "@ranged", "Ranged" }, { "selected", "Selected" },
 }
+-- more filters for the Orders and PvP pages; the mini pad keeps to PM.TARGETS
+PM.ROLE_TARGETS = { { "@rangeddps", "Ranged DPS" }, { "@meleedps", "Melee DPS" } }
+PM.CLASS_TARGETS = {
+    { "@warrior", "WARRIOR" }, { "@paladin", "PALADIN" }, { "@dk", "DEATHKNIGHT" }, { "@hunter", "HUNTER" },
+    { "@shaman", "SHAMAN" }, { "@druid", "DRUID" }, { "@rogue", "ROGUE" }, { "@priest", "PRIEST" },
+    { "@mage", "MAGE" }, { "@warlock", "WARLOCK" },
+}
+
+PM.FORMATIONS = { "near", "far", "melee", "queue", "circle", "line", "shield", "arrow", "chaos" }
+
+function PM.TargetName(key)
+    for _, list in ipairs({ PM.TARGETS, PM.ROLE_TARGETS }) do
+        for _, t in ipairs(list) do
+            if t[1] == key then return t[2] end
+        end
+    end
+    for _, t in ipairs(PM.CLASS_TARGETS) do
+        if t[1] == key then return LOCALIZED_CLASS_NAMES_MALE and LOCALIZED_CLASS_NAMES_MALE[t[2]] or t[2] end
+    end
+end
+
 PM.raidGroups = "" -- e.g. "1,2": limits group orders to those raid subgroups
 
 function PM.Order(cmd, label)
@@ -123,6 +170,16 @@ function PM.Order(cmd, label)
     end
     if ok then PM.Notify((label or cmd) .. " sent", "ok") end
     return ok
+end
+
+-- A saved order button. Dot commands are server commands, so they are said, not sent to bots.
+function PM.RunCustom(entry)
+    if entry.cmd:sub(1, 1) == "." then
+        PM.Say(entry.cmd)
+        PM.Notify(entry.label .. " sent", "ok")
+    else
+        PM.Order(entry.cmd, entry.label)
+    end
 end
 
 -- Invites bots one at a time. A party holds five, so it is turned into a raid before the sixth
@@ -176,6 +233,7 @@ PM.On("ADDON_LOADED", function(name)
     PM.db.memory = PM.db.memory or {}
     PM.db.parked = PM.db.parked or {} -- bots told to stay because they left the group
     PM.db.presets = PM.db.presets or {} -- saved strategy setups per class
+    PM.db.custom = PM.db.custom or {} -- own order buttons: { label, cmd }
     -- version 2.1 could log bots out when they left the group; that no longer exists
     if PM.db.onLeave == "logout" then PM.db.onLeave = "stay" end
     PM.db.graveyards, PM.db.graveyardMap = nil, nil

@@ -37,12 +37,13 @@ sliders or by dragging the bottom right corner (default 640 x 700).
 | Page | What it does |
 |---|---|
 | Roster | Your bots, group, guild and friends. Log in, invite, fill a party or raid. |
-| Bot | One bot: strategies and saved setups, commands, gear sets, bags, spells, talents. |
-| Orders | Group orders with a target selector (tanks, healers, DPS, melee, ranged, one bot, raid groups). |
+| Overview | Level, spec, gear score, durability, bags, gold and XP of every bot. Find an item across their bags. |
+| Bot | One bot: strategies and saved setups, commands, gear sets, unequip, buying, hunter taming, bags and bank, spells, talents, glyphs. |
+| Orders | Group orders with a target selector (roles, classes, one bot, raid groups), loot rolls and your own buttons. |
 | PvP | Attack-players, duel and PvP-flag rules, combat style, focus-fire orders, honor and arena stats. |
 | Recruit | New class bots, re-gear, level up, add an account's characters, selfbot. |
-| Raid | Build 8x5 layouts, balance, save 10 of them, invite and sort. |
-| Quests | Share, abandon for all, accept, talk. |
+| Raid | Build 8x5 layouts, balance, invite and sort, and save 10 presets with strategies and formation. |
+| Quests | Share, abandon for all, accept, talk, send bots to do a quest. |
 | Settings | Chat hiding, auto release, stat polling, reward picker, linked accounts. |
 | GM tools | Items, icons, graveyards and teleport helpers. GM accounts only. |
 

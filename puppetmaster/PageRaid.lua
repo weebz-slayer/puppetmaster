@@ -7,6 +7,7 @@ local layout = {} -- layout[group][slot] = name
 for g = 1, 8 do layout[g] = {} end
 local held, slotIndex = nil, 1
 local sorting = 0
+local rebuilds = 0 -- a newer Rebuild cancels the one still pending
 
 local function Find(name)
     for g = 1, 8 do
@@ -98,8 +99,11 @@ local function SortStep(run)
     if GetNumRaidMembers() == 0 then
         if GetNumPartyMembers() > 0 and #wanted > 5 and IsPartyLeader() then ConvertToRaid() end
         if #wanted > 5 then return Again() end
+        for _, w in ipairs(wanted) do
+            if not PM.UnitOf(w.name) then return Again() end
+        end
         sorting = 0
-        return
+        return PM.Notify("The group is ready", "ok")
     end
     if not (IsRaidLeader() or IsRaidOfficer()) then
         sorting = 0
@@ -155,6 +159,199 @@ local function InviteAndSort()
     PM.Notify("Building the raid...")
     local run = sorting
     PM.After(joined > 0 and 3 or 0, function() SortStep(run) end)
+    return true
+end
+
+-- Presets: a layout plus a name, each bot's strategies and a formation
+local function ReadSetups(preset, old, slot)
+    local want, before = {}, {}
+    for _, w in ipairs(Names()) do
+        local name, b = w.name, PM.bots[w.name]
+        -- kept from the last save if the bot is offline now
+        preset.setups[name] = old and old.setups and old.setups[name]
+        if PM.IsBot(b) and (b.online or b.src.group) then
+            want[#want + 1] = b
+            -- the server drops a reply identical to one just sent, so use very fresh ticks as they are
+            if not (b.co and b.nc and b.asked and GetTime() - b.asked < 3) then
+                before[name] = { b.co, b.nc }
+                PM.Query(name, "co", "co ?")
+                PM.Query(name, "nc", "nc ?")
+            end
+        end
+    end
+    if #want == 0 then
+        return PM.Notify("Preset " .. slot .. " saved. No bot is online, so no strategies were read.", "ok")
+    end
+    local function Fresh(b)
+        local was = before[b.name]
+        return not was or (b.co ~= nil and b.nc ~= nil and b.co ~= was[1] and b.nc ~= was[2])
+    end
+    local function Count()
+        local n = 0
+        for _, b in ipairs(want) do
+            if Fresh(b) then n = n + 1 end
+        end
+        return n
+    end
+    PM.Notify("Preset saved. Reading strategies from " .. #want .. " bot(s)...")
+    PM.Await("preset" .. slot, PM.ReplyTime(), function() return Count() == #want end, function()
+        for _, b in ipairs(want) do
+            if Fresh(b) then
+                local setup = PM.GetSetup(b)
+                setup.class = b.class
+                preset.setups[b.name] = setup
+            end
+        end
+        local n = Count()
+        PM.Notify("Preset " .. slot .. ": strategies of " .. n .. " of " .. #want .. " bot(s) saved",
+            n == #want and "ok" or "err")
+    end)
+end
+
+local function PresetNames(preset)
+    local out = {}
+    for g = 1, 8 do
+        for s = 1, 5 do
+            local name = preset[g] and preset[g][s]
+            if name and name ~= UnitName("player") then out[#out + 1] = name end
+        end
+    end
+    return out
+end
+
+local function ApplyPreset(preset)
+    local names, there, applied = PresetNames(preset), 0, 0
+    for _, name in ipairs(names) do
+        if PM.UnitOf(name) then
+            there = there + 1
+            local setup = preset.setups and preset.setups[name]
+            if setup then
+                local b = PM.Get(name)
+                b.class = b.class or setup.class
+                b.co, b.nc = nil, nil -- the bot has just joined: send every tick, not only differences
+                PM.ApplySetup(name, b.class, setup)
+                applied = applied + 1
+            end
+        end
+    end
+    if preset.formation and there > 0 then PM.Group("formation " .. preset.formation) end
+    PM.Notify("Preset built: " .. there .. " of " .. #names .. " bot(s) here, strategies sent to " .. applied,
+        there == #names and "ok" or "err")
+end
+
+local function Rebuild(preset)
+    if not InviteAndSort() then return end
+    rebuilds = rebuilds + 1
+    local this, names = rebuilds, PresetNames(preset)
+    local function Ready()
+        for _, name in ipairs(names) do
+            if not PM.UnitOf(name) then return false end
+        end
+        return sorting == 0
+    end
+    PM.Await("rebuild", 40 + #names * 2, Ready, function()
+        PM.Notify("Waiting a few seconds for the bots to settle...")
+        -- the module is still setting up a bot that has only just joined
+        PM.After(5, function()
+            if this == rebuilds then ApplyPreset(preset) end
+        end)
+    end)
+end
+
+-- The preset part of the side panel. Returns a refresh function that takes the panel width.
+local function PresetControls(side)
+    local formation -- saved with the preset; nil leaves formations alone
+
+    local heading = UI.Divider(side, "Saved presets")
+    heading:SetPoint("TOPLEFT", 2, -54)
+    local nameBox = UI.Input(side, 100, 22, nil, "Preset name")
+    nameBox:SetMaxLetters(24)
+
+    -- name and formation of the selected slot, so that Save does not wipe them
+    local function ShowSlot()
+        local saved = PM.db.layouts[slotIndex]
+        nameBox:SetText(saved and saved.name or "")
+        formation = saved and saved.formation
+    end
+
+    local chips = {}
+    for i = 1, 10 do
+        chips[i] = UI.Toggle(side, tostring(i), 26, 22, function()
+            slotIndex = i
+            ShowSlot()
+            PM.Dirty()
+        end)
+        chips[i]:SetPoint("TOPLEFT", (i - 1) * 27, -74)
+        UI.Hover(chips[i], function()
+            local saved = PM.db.layouts[i]
+            return "Preset " .. i, saved and (saved.name or "No name") or "Empty"
+        end)
+    end
+
+    local function Save()
+        local old = PM.db.layouts[slotIndex]
+        local name = strtrim(nameBox:GetText())
+        local copy = { setups = {}, formation = formation, name = name ~= "" and name or nil }
+        for g = 1, 8 do
+            copy[g] = {}
+            for s = 1, 5 do copy[g][s] = layout[g][s] end
+        end
+        PM.db.layouts[slotIndex] = copy
+        ReadSetups(copy, old, slotIndex)
+        PM.Dirty()
+    end
+
+    local function Load()
+        local saved = PM.db.layouts[slotIndex]
+        if not saved then return end
+        Clear()
+        for g = 1, 8 do
+            for s = 1, 5 do layout[g][s] = saved[g][s] end
+        end
+        ShowSlot()
+        PM.Dirty()
+        return saved
+    end
+
+    local save = UI.Push(side, "Save", 64, 22, nil, Save)
+    save:SetPoint("TOPLEFT", 0, -102)
+    local load = UI.Push(side, "Load", 64, 22, nil, Load)
+    load:SetPoint("LEFT", save, "RIGHT", 4, 0)
+    local rebuild = UI.Push(side, "Rebuild", 74, 22, "accent", function()
+        local saved = Load()
+        if saved then Rebuild(saved) end
+    end)
+    rebuild:SetPoint("LEFT", load, "RIGHT", 4, 0)
+    UI.Hover(rebuild, "Rebuild", "Log in, invite and sort this preset, then apply its strategies and formation.")
+    nameBox:SetPoint("LEFT", rebuild, "RIGHT", 4, 0)
+
+    local form = UI.Push(side, "", 140, 22, nil, function(_, button)
+        -- cycles through the formations, right-click goes back
+        local list, at = PM.FORMATIONS, 0
+        for i, f in ipairs(list) do
+            if f == formation then at = i end
+        end
+        formation = list[(at + (button == "RightButton" and -1 or 1)) % (#list + 1)]
+        PM.Dirty()
+    end)
+    form:SetPoint("TOPLEFT", 0, -128)
+    UI.Hover(form, "Formation", "Saved with the preset and applied by Rebuild. Click to cycle.")
+    local formHint = UI.Caption(side, "dim")
+    formHint:SetPoint("LEFT", form, "RIGHT", 8, 0)
+    formHint:SetText("Save stores it with strategies.")
+
+    ShowSlot()
+
+    return function(width)
+        for i, chip in ipairs(chips) do
+            chip.tint = PM.db.layouts[i] and UI.C.gold or UI.C.dim
+            chip:SetSelected(slotIndex == i)
+        end
+        load:SetUsable(PM.db.layouts[slotIndex] ~= nil)
+        rebuild:SetUsable(PM.db.layouts[slotIndex] ~= nil)
+        nameBox:SetWidth(math.max(60, math.min(140, width - 214)))
+        form:SetCaption("Formation: " .. (formation or "unchanged"))
+    end
 end
 
 PM.AddPage("raid", "Raid", "Interface\\Icons\\Achievement_Dungeon_GloryoftheRaider", function(page)
@@ -189,7 +386,7 @@ PM.AddPage("raid", "Raid", "Interface\\Icons\\Achievement_Dungeon_GloryoftheRaid
     end
 
     local side = CreateFrame("Frame", nil, page)
-    side:SetSize(320, 130)
+    side:SetSize(320, 152)
     local help = UI.Caption(side, "dim")
     help:SetPoint("TOPLEFT", 2, 0)
     help:SetText("Click a name, then a slot. Right-click empties it.")
@@ -204,34 +401,7 @@ PM.AddPage("raid", "Raid", "Interface\\Icons\\Achievement_Dungeon_GloryoftheRaid
     end
     flow:Add(UI.Push(side, "Invite and sort", 40, 22, "accent", InviteAndSort):Fit(18))
 
-    local lh = UI.Divider(side, "Saved layouts")
-    lh:SetPoint("TOPLEFT", 2, -54)
-    local chips = {}
-    for i = 1, 10 do
-        chips[i] = UI.Toggle(side, tostring(i), 26, 22, function() slotIndex = i; PM.Dirty() end)
-        chips[i]:SetPoint("TOPLEFT", (i - 1) * 27, -74)
-    end
-    local save = UI.Push(side, "Save", 64, 22, nil, function()
-        local copy = {}
-        for g = 1, 8 do
-            copy[g] = {}
-            for s = 1, 5 do copy[g][s] = layout[g][s] end
-        end
-        PM.db.layouts[slotIndex] = copy
-        PM.Notify("Layout " .. slotIndex .. " saved", "ok")
-        PM.Dirty()
-    end)
-    save:SetPoint("TOPLEFT", 0, -102)
-    local load = UI.Push(side, "Load", 64, 22, nil, function()
-        local saved = PM.db.layouts[slotIndex]
-        if not saved then return end
-        Clear()
-        for g = 1, 8 do
-            for s = 1, 5 do layout[g][s] = saved[g][s] end
-        end
-        PM.Dirty()
-    end)
-    load:SetPoint("LEFT", save, "RIGHT", 4, 0)
+    local refreshPresets = PresetControls(side)
 
     return function()
         local names, seen = { UnitName("player") }, { [UnitName("player")] = true }
@@ -243,7 +413,7 @@ PM.AddPage("raid", "Raid", "Interface\\Icons\\Achievement_Dungeon_GloryoftheRaid
         local w, h = PM.PAGE_W, PM.PAGE_H
         pool:Resize(128, math.floor((h - 8) / 18))
         local colW = math.floor((w - 134) / 4)
-        local slotH = math.max(21, math.min(30, math.floor((h - 180) / 10)))
+        local slotH = math.max(21, math.min(30, math.floor((h - 208) / 10)))
         for g = 1, 8 do
             local x = 134 + ((g - 1) % 4) * colW
             local y = math.floor((g - 1) / 4) * (20 + 5 * slotH)
@@ -274,10 +444,6 @@ PM.AddPage("raid", "Raid", "Interface\\Icons\\Achievement_Dungeon_GloryoftheRaid
             sl.b:SetCaption(name and UI.ClassColor(b and b.class, name) or "|cff808080empty|r")
             sl.b:SetSelected(name ~= nil and held == name)
         end
-        for i, chip in ipairs(chips) do
-            chip.tint = PM.db.layouts[i] and UI.C.gold or UI.C.dim
-            chip:SetSelected(slotIndex == i)
-        end
-        load:SetUsable(PM.db.layouts[slotIndex] ~= nil)
+        refreshPresets(w - 134)
     end
 end)

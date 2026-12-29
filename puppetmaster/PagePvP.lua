@@ -16,6 +16,7 @@ PM.AddPage("pvp", "PvP", "Interface\\Icons\\Achievement_BG_winWSG", function(pag
     for _, t in ipairs(PM.TARGETS) do
         targets[t[1]] = tf:Add(UI.Radio(card, t[2], function() PM.db.target = t[1]; PM.Dirty() end))
     end
+    local extraTargets = PM.ExtraTargets(card, tf)
 
     local scroll = UI.ScrollArea(page, 400, 300)
     local v = scroll.child
@@ -132,6 +133,7 @@ PM.AddPage("pvp", "PvP", "Interface\\Icons\\Achievement_BG_winWSG", function(pag
     return function()
         local w, h = PM.PAGE_W, PM.PAGE_H
         for k, b in pairs(targets) do b:Assign(PM.db.target == k) end
+        extraTargets()
         local bottom = tf:Relayout(5, w - 74)
         card:SetHeight(bottom + 8)
 

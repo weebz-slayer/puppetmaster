@@ -5,4 +5,8 @@
   <Binding name="PUPPETMASTER_FOLLOW">Puppetmaster.Order("follow", "Follow")</Binding>
   <Binding name="PUPPETMASTER_STAY">Puppetmaster.Order("stay", "Stay")</Binding>
   <Binding name="PUPPETMASTER_FLEE">Puppetmaster.Order("flee", "Flee")</Binding>
+  <Binding name="PUPPETMASTER_PULL">Puppetmaster.Order("pull", "Pull")</Binding>
+  <Binding name="PUPPETMASTER_TANKATTACK">Puppetmaster.Order("tank attack", "Tank attack")</Binding>
+  <Binding name="PUPPETMASTER_SUMMON">Puppetmaster.Order("summon", "Summon")</Binding>
+  <Binding name="PUPPETMASTER_REVIVE">Puppetmaster.Order("revive", "Revive")</Binding>
 </Bindings>

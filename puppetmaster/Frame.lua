@@ -112,7 +112,8 @@ end
 
 -- Mini pad
 local MINI_W = 284
-local miniTargets, miniRows = {}, {}
+local miniTargets, miniRows, miniCustom = {}, {}, {}
+local miniPartyTop
 local miniBase -- height of the pad without party rows
 
 local function BuildMini()
@@ -160,6 +161,7 @@ local function BuildMini()
         b:SetPoint("TOPLEFT", 8 + ((i - 1) % 4) * 68, -(ordersTop + math.floor((i - 1) / 4) * 26))
     end
     local partyTop = ordersTop + 2 * 26 + 4
+    miniPartyTop = partyTop
     miniBase = partyTop + 4
 
     for i = 1, 9 do
@@ -171,9 +173,36 @@ local function BuildMini()
     mini:SetHeight(miniBase)
 end
 
+-- own order buttons, under the built-in ones; returns the height they take
+local function RefreshMiniButtons()
+    local custom = PM.db.custom
+    for i, entry in ipairs(custom) do
+        local b = miniCustom[i]
+        if not b then
+            b = UI.Push(mini, "", 66, 24, nil, function(self) PM.RunCustom(self.entry) end)
+            b.label:SetSize(60, 12)
+            b:SetPoint("TOPLEFT", 8 + ((i - 1) % 4) * 68, -(miniPartyTop - 4 + math.floor((i - 1) / 4) * 26))
+            miniCustom[i] = b
+        end
+        b.entry = entry
+        b:SetCaption(entry.label)
+        b:Show()
+    end
+    for i = #custom + 1, #miniCustom do miniCustom[i]:Hide() end
+    return math.ceil(#custom / 4) * 26
+end
+
 local function RefreshMini()
     for key, b in pairs(miniTargets) do b:SetSelected(PM.db.target == key) end
-    mini.hint:SetText(PM.db.target == "selected" and (PM.selected or "none") or "")
+    local target = PM.db.target
+    mini.hint:SetText(target == "selected" and (PM.selected or "none")
+        or (not miniTargets[target] and PM.TargetName(target)) or "")
+
+    local extra = RefreshMiniButtons()
+    for i, row in ipairs(miniRows) do
+        row:ClearAllPoints()
+        row:SetPoint("TOPLEFT", 10, -(miniPartyTop + extra + (i - 1) * 13))
+    end
     local n = 0
     if PM.db.partyStats then
         for _, m in ipairs(PM.GroupMembers()) do
@@ -187,7 +216,7 @@ local function RefreshMini()
         end
     end
     for i = 1, #miniRows do UI.Display(miniRows[i], i <= n) end
-    mini:SetHeight(miniBase + n * 13)
+    mini:SetHeight(miniBase + extra + n * 13)
 end
 
 -- Main window
@@ -457,3 +486,7 @@ BINDING_NAME_PUPPETMASTER_ATTACK = "Puppetmaster: attack my target"
 BINDING_NAME_PUPPETMASTER_FOLLOW = "Puppetmaster: follow"
 BINDING_NAME_PUPPETMASTER_STAY = "Puppetmaster: stay"
 BINDING_NAME_PUPPETMASTER_FLEE = "Puppetmaster: flee"
+BINDING_NAME_PUPPETMASTER_PULL = "Puppetmaster: pull"
+BINDING_NAME_PUPPETMASTER_TANKATTACK = "Puppetmaster: tank attack"
+BINDING_NAME_PUPPETMASTER_SUMMON = "Puppetmaster: summon"
+BINDING_NAME_PUPPETMASTER_REVIVE = "Puppetmaster: revive"

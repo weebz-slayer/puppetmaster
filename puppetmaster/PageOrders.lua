@@ -4,6 +4,95 @@ local UI = PM.UI
 
 local ICONS = { "star", "circle", "diamond", "triangle", "moon", "square", "cross", "skull" }
 
+-- ranged / melee DPS and class filters, shared with the PvP page
+function PM.ExtraTargets(card, flow)
+    local boxes = {}
+    for _, t in ipairs(PM.ROLE_TARGETS) do
+        boxes[t[1]] = flow:Add(UI.Radio(card, t[2], function() PM.db.target = t[1]; PM.Dirty() end))
+    end
+    for _, t in ipairs(PM.CLASS_TARGETS) do
+        local b = UI.Toggle(card, "", 22, 19, function() PM.db.target = t[1]; PM.Dirty() end)
+        local icon = b:CreateTexture(nil, "OVERLAY")
+        icon:SetSize(15, 15); icon:SetPoint("CENTER")
+        UI.SetClassIcon(icon, t[2])
+        UI.Hover(b, PM.TargetName(t[1]))
+        boxes[t[1]] = flow:Add(b)
+    end
+    return function()
+        for k, b in pairs(boxes) do b:SetSelected(PM.db.target == k) end
+    end
+end
+
+-- Own order buttons
+-- The saved buttons sit at the top of the grid and the form that adds one at the bottom,
+-- so each has its own function.
+local MAX_BUTTONS = 12
+
+local function DeleteButton(entry)
+    UI.Confirm("Delete the button \"" .. entry.label .. "\"?", function()
+        for i, e in ipairs(PM.db.custom) do
+            if e == entry then table.remove(PM.db.custom, i); break end
+        end
+        PM.Dirty()
+    end)
+end
+
+-- Registers the "My buttons" group. The returned function brings it up to date with the saved
+-- list, and returns true when the grid has to be arranged again.
+local function ButtonGroup(v, grid)
+    local widgets, shown = {}, nil
+    local group = grid:Group("My buttons", widgets, { cols = 4, stretch = true, rowH = 21, gap = 4 })
+
+    local function Make()
+        local b
+        b = UI.Push(v, "", 40, 20, nil, function(self, btn)
+            if btn == "RightButton" then DeleteButton(self.entry) else PM.RunCustom(self.entry) end
+        end)
+        UI.Hover(b, function() return b.entry.label, b.entry.cmd .. "\nRight-click deletes it." end)
+        return b
+    end
+
+    return function()
+        local labels = {}
+        for i, entry in ipairs(PM.db.custom) do
+            widgets[i] = widgets[i] or Make()
+            widgets[i].entry = entry
+            labels[i] = entry.label
+        end
+        local stamp = table.concat(labels, "\001")
+        if stamp == shown then return false end
+        shown = stamp
+        -- only now: the grid widens the buttons when it arranges them, and Fit would undo that
+        for i, b in ipairs(widgets) do
+            local used = i <= #labels
+            if used then b:SetCaption(labels[i]); b:Fit() end
+            UI.Display(b, used)
+        end
+        group.hidden = #labels == 0
+        return true
+    end
+end
+
+local function NewButtonForm(v, grid)
+    local nameBox = UI.Input(v, 90, 20, nil, "Label")
+    nameBox:SetMaxLetters(14)
+    local cmdBox = UI.LinkBox(UI.Input(v, 200, 20, nil, "Command, e.g. co +boost"))
+    cmdBox:SetMaxLetters(200)
+    local add = UI.Push(v, "Add button", 40, 20, "accent", function()
+        local name, cmd = strtrim(nameBox:GetText()), strtrim(cmdBox:GetText())
+        if name == "" or cmd == "" then return PM.Notify("Give the button a label and a command", "err") end
+        if #PM.db.custom >= MAX_BUTTONS then
+            return PM.Notify("Twelve buttons at most. Right-click one to delete it.", "err")
+        end
+        table.insert(PM.db.custom, { label = name, cmd = cmd })
+        nameBox:SetText(""); cmdBox:SetText("")
+        PM.Notify("Button added: " .. name, "ok")
+        PM.Dirty()
+    end):Fit()
+    grid:Group("New button", { nameBox, add }, { cols = 2, stretch = true, rowH = 21, gap = 2 })
+    grid:Group(nil, { cmdBox }, { cols = 1, stretch = true, rowH = 21, gap = 4 })
+end
+
 PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", function(page)
     local card = UI.Panel(page)
     card:SetPoint("TOPLEFT", 0, 0)
@@ -17,6 +106,7 @@ PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", 
     for _, t in ipairs(PM.TARGETS) do
         targets[t[1]] = tf:Add(UI.Radio(card, t[2], function() PM.db.target = t[1]; PM.Dirty() end))
     end
+    local extraTargets = PM.ExtraTargets(card, tf)
     local groups = UI.Input(card, 130, 20, nil, "Raid groups: 1,2")
     groups.onChange = function(t) PM.raidGroups = t:gsub("[^%d,%-]", "") end
     local gHint = UI.Caption(card, "dim")
@@ -47,6 +137,16 @@ PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", 
         return grid:Group(name, widgets, { cols = cols, stretch = true, rowH = 21, gap = 4 })
     end
 
+    local function Default(label_, engine, what)
+        return { label_, function()
+            UI.Confirm("Reset the " .. what .. " strategies of every targeted bot to default?", function()
+                PM.Tweak(engine, "!", label_)
+            end)
+        end, "Leaves the other strategy set alone.", "danger" }
+    end
+
+    local syncButtons = ButtonGroup(v, grid) -- registered first, so they are on top
+
     Group("Combat", {
         O("Attack target", "do attack my target", "Everyone targeted attacks what you have selected.", "accent"),
         O("Tank attack", "tank attack", "Only tanks engage your target."),
@@ -58,14 +158,16 @@ PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", 
             "danger"),
         Strat("Hold fire", "+passive", "Adds the passive strategy."),
         Strat("Weapons free", "-passive"),
+        Strat("Burst on", "+boost", "Use the big cooldowns. Death Knights, Hunters and Warriors have none."),
+        Strat("Burst off", "-boost", "Hold the big cooldowns."),
     }, 4)
     Group("Move", {
         O("Follow", "follow"), O("Stay", "stay"), O("Grind", "grind"), O("Summon", "summon"),
         O("Release", "release"), O("Revive", "revive"), O("Drink", "drink"), O("Rebuff", "rebuff"),
-        O("Ready check", "ready"),
+        O("Ready check", "ready"), O("Unstick", "reset", "Drop the current action. Strategies stay as they are."),
     }, 5)
     local forms = {}
-    for _, f in ipairs({ "near", "far", "melee", "queue", "circle", "line", "shield", "arrow", "chaos" }) do
+    for _, f in ipairs(PM.FORMATIONS) do
         forms[#forms + 1] = O((f:gsub("^%l", string.upper)), "formation " .. f)
     end
     Group("Formation", forms, 5)
@@ -108,6 +210,18 @@ PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", 
         O("Loot all", "ll all"), O("Grey only", "ll gray"), O("Normal", "ll normal"), O("Disenchant", "ll disenchant"),
         O("Sell grey", "s gray"), O("Open boxes", "open items", "Open containers in the bags."),
     }, 4)
+    local rollBox = UI.LinkBox(UI.Input(v, 200, 20, nil, "Shift-click an item to roll on"))
+    grid:Group("Loot rolls", { rollBox }, { cols = 1, stretch = true, rowH = 21, gap = 2 })
+    Group(nil, {
+        { "Roll if upgrade", function()
+            local link = rollBox:GetText()
+            if not link:find("|Hitem:") or #link > 200 then
+                return PM.Notify("Shift-click one item into the box first", "err")
+            end
+            PM.Order("roll " .. link, "Roll if upgrade")
+        end, "Bots roll only when the item is an upgrade for them." },
+        O("Everyone rolls", "roll", "Every targeted bot rolls 1-100."),
+    }, 2)
     Group("Errands", {
         O("Accept quests", "accept *"), O("Talk to target", "talk"), O("Set hearth", "home"),
         O("Repair", "repair"), O("Flight path", "taxi"), O("Maintenance", "maintenance"),
@@ -115,7 +229,9 @@ PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", 
         { "Reset bot AI", function()
             UI.Confirm("Reset the AI settings of every targeted bot?", function() PM.Order("reset botAI", "Reset AI") end)
         end, nil, "danger" },
-    }, 4)
+        Default("Default combat", "co", "combat"),
+        Default("Default non-combat", "nc", "non-combat"),
+    }, 3)
     Group("RTS marker", {
         O("Enable", "rtsc", "Teaches you the Aedm marker spell."),
         { "Macro", function()
@@ -140,10 +256,14 @@ PM.AddPage("orders", "Orders", "Interface\\Icons\\Ability_Warrior_BattleShout", 
     Group("Save spot", saves, 9)
     Group("Go to spot", gos, 9)
 
+    NewButtonForm(v, grid)
+
     local shownWidth
     return function()
         local w, h = PM.PAGE_W, PM.PAGE_H
         for k, b in pairs(targets) do b:Assign(PM.db.target == k) end
+        extraTargets()
+        if syncButtons() then shownWidth = nil end -- arrange the grid again
         -- the target row may wrap on a narrow window
         local bottom = tf:Relayout(5, w - 74)
         groups:ClearAllPoints()

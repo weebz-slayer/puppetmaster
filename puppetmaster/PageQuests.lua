@@ -75,10 +75,35 @@ PM.AddPage("quests", "Quests", "Interface\\Icons\\INV_Letter_15", function(page)
             selected = nil
         end)
     end)
+    -- "rpg do quest" needs the new rpg strategy, and following would pull the bot back. A bot
+    -- without the quest in its log would just roam, so only those that have it are sent.
+    local dispatch = With(function(q)
+        local id = q.link and q.link:match("|Hquest:(%d+)")
+        if not id then return PM.Notify("That entry has no quest link", "err") end
+        local names = {}
+        for _, m in ipairs(PM.GroupMembers()) do
+            if PM.IsBot(PM.bots[m.name]) and IsUnitOnQuest(q.index, m.unit) then names[#names + 1] = m.name end
+        end
+        if #names == 0 then return PM.Notify("No bot in your group has this quest. Share it first.", "err") end
+        UI.Confirm("Send " .. table.concat(names, ", ") .. " to do \"" .. q.title
+            .. "\"? They stop following you until you press Recall bots.", function()
+            for _, name in ipairs(names) do
+                PM.Whisper(name, "nc +new rpg,-follow")
+                PM.Whisper(name, "rpg do quest " .. id)
+            end
+            PM.Notify("Sent " .. #names .. " bot(s) to do " .. q.title, "ok")
+        end)
+    end)
     flow:Add(UI.Push(foot, "Share with group", 40, 22, "accent", share):Fit())
     flow:Add(UI.Push(foot, "Abandon for all", 40, 22, "danger", abandon):Fit())
     flow:Add(UI.Push(foot, "Bots: accept all", 40, 22, nil, function() PM.Group("accept *") end):Fit())
     flow:Add(UI.Push(foot, "Bots: talk to target", 40, 22, nil, function() PM.Group("talk") end):Fit())
+    local send = flow:Add(UI.Push(foot, "Bots: do quest", 40, 22, "accent", dispatch):Fit())
+    UI.Hover(send, "Bots: do quest", "Bots that have the selected quest go and work on it by themselves.")
+    local recall = flow:Add(UI.Push(foot, "Recall bots", 40, 22, nil, function()
+        if PM.Group("nc -new rpg,+follow") then PM.Notify("Bots recalled", "ok") end
+    end):Fit())
+    UI.Hover(recall, "Recall bots", "End the errand and follow you again. Use Summon if they are far away.")
     local expand = flow:Add(UI.Push(foot, "Expand all", 40, 22, nil, function() ExpandQuestHeader(0) end):Fit())
     local hint = UI.Caption(foot, "dim")
     hint:SetPoint("BOTTOMLEFT", 2, 4)
@@ -90,8 +115,9 @@ PM.AddPage("quests", "Quests", "Interface\\Icons\\INV_Letter_15", function(page)
         hint:SetText(collapsed > 0 and "Some quest groups are collapsed in your quest log. Expand them to list every quest."
             or "Green quests are complete. Shift-click a quest to link it.")
         foot:SetWidth(w)
-        flow:Relayout(0, w)
-        list:Resize(w, math.floor((h - 80) / 20))
+        local used = flow:Relayout(0, w)
+        foot:SetHeight(used + 22)
+        list:Resize(w, math.floor((h - used - 32) / 20))
         list:Assign(quests, "Your quest log is empty.")
     end
 end)
