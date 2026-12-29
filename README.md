@@ -4,7 +4,7 @@
 
 **Run your whole bot party from one window.**
 
-A control panel for [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk) [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) on WoW 3.3.5a.
+A control panel for [AzerothCore](https://github.com/azerothcore/azerothcore-wotlk) [mod-playerbots](https://github.com/mod-playerbots/mod-playerbots) 3.3.5a.
 
 [![Latest release](https://img.shields.io/github/v/release/weebz-slayer/puppetmaster?style=flat-square&label=release)](https://github.com/weebz-slayer/puppetmaster/releases/latest)
 ![WoW 3.3.5a](https://img.shields.io/badge/WoW-3.3.5a-c8aa6e?style=flat-square)
